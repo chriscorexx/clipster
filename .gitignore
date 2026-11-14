@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Environment variables
+.env
+.env.*
+
+# Node
+node_modules/
+dist/
+
+# Uploaded and generated videos
+backend/uploads/
+backend/clips/
+
+# Editor
+.vscode/
+.idea/
