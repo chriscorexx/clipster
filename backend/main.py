@@ -245,6 +245,25 @@ def auto_clip_video(filename: str, request: AutoClipRequest, background_tasks: B
         raise HTTPException(status_code=500, detail=str(error))
 
 
+@app.get("/api/uploads/{filename}")
+def serve_uploaded_video(filename: str):
+    safe_filename = Path(filename).name
+
+    if safe_filename != filename:
+        raise HTTPException(status_code=400, detail="Invalid filename.")
+
+    video_path = UPLOAD_DIR / safe_filename
+
+    if not video_path.is_file():
+        raise HTTPException(status_code=404, detail="Video not found.")
+
+    return FileResponse(
+        path=video_path,
+        media_type="video/mp4",
+        filename=safe_filename,
+    )
+
+
 @app.get("/api/clips/download/{clip_filename}")
 def download_clip(clip_filename: str):
 

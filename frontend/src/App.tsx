@@ -367,7 +367,7 @@ function App() {
                 <div className="video-wrapper" style={{ aspectRatio: aspectRatio === "9:16" ? "9/16" : aspectRatio === "1:1" ? "1/1" : "16/9" }}>
                   <video
                     ref={videoRef}
-                    src={`${API_BASE}/api/upload/${uploadedFilename}`}
+                    src={`${API_BASE}/api/uploads/${uploadedFilename}`}
                     onLoadedMetadata={handleVideoLoaded}
                     onTimeUpdate={handleTimeUpdate}
                     onEnded={() => setIsPlaying(false)}
