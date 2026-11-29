@@ -1,10 +1,50 @@
-import { useState } from "react";
+import { useState, useRef } from "react";
 import "./App.css";
+
+const API_BASE = "http://127.0.0.1:8000";
+
+interface VideoMetadata {
+  duration: number;
+  size: number;
+  streams: any[];
+}
+
+interface ClipResult {
+  clip_filename: string;
+  duration: number;
+  download_url: string;
+  viral_score?: number;
+  segment_type?: string;
+}
+
+function formatTime(seconds: number): string {
+  const mins = Math.floor(seconds / 60);
+  const secs = Math.floor(seconds % 60);
+  const ms = Math.floor((seconds % 1) * 100);
+  return `${mins}:${secs.toString().padStart(2, "0")}.${ms.toString().padStart(2, "0")}`;
+}
 
 function App() {
   const [file, setFile] = useState<File | null>(null);
   const [status, setStatus] = useState("");
   const [loading, setLoading] = useState(false);
+  const [uploadedFilename, setUploadedFilename] = useState<string | null>(null);
+  const [originalFilename, setOriginalFilename] = useState<string | null>(null);
+  const [metadata, setMetadata] = useState<VideoMetadata | null>(null);
+  const [currentStep, setCurrentStep] = useState<"upload" | "analyze" | "create">("upload");
+
+  const [clips, setClips] = useState<ClipResult[]>([]);
+  const [autoClipResults, setAutoClipResults] = useState<ClipResult[]>([]);
+  const [showClipGallery, setShowClipGallery] = useState(false);
+
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [videoDuration, setVideoDuration] = useState(0);
+  const [videoCurrentTime, setVideoCurrentTime] = useState(0);
+  const [startTime, setStartTime] = useState(0);
+  const [endTime, setEndTime] = useState(0);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [aspectRatio, setAspectRatio] = useState<"original" | "9:16" | "1:1">("9:16");
+  const [captionText, setCaptionText] = useState("");
 
   const handleUpload = async () => {
     if (!file) {
@@ -19,13 +59,10 @@ function App() {
     formData.append("file", file);
 
     try {
-      const response = await fetch(
-        "http://127.0.0.1:8000/api/upload",
-        {
-          method: "POST",
-          body: formData,
-        }
-      );
+      const response = await fetch(`${API_BASE}/api/upload`, {
+        method: "POST",
+        body: formData,
+      });
 
       const data = await response.json();
 
@@ -33,57 +70,514 @@ function App() {
         throw new Error(data.detail || "Upload failed.");
       }
 
-      setStatus(`Success! ${data.original_filename} uploaded.`);
+      setUploadedFilename(data.filename);
+      setOriginalFilename(data.original_filename);
+      setStatus(`Success! ${data.original_filename} uploaded. Analyzing...`);
+      setCurrentStep("analyze");
+      await analyzeVideo(data.filename);
     } catch (error) {
-      setStatus(
-        error instanceof Error ? error.message : "Something went wrong."
-      );
+      setStatus(error instanceof Error ? error.message : "Something went wrong.");
     } finally {
       setLoading(false);
     }
   };
 
+  const analyzeVideo = async (filename: string) => {
+    setLoading(true);
+    setStatus("Analyzing video...");
+
+    try {
+      const response = await fetch(`${API_BASE}/api/analyze/${filename}`);
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.detail || "Analysis failed.");
+      }
+
+      setMetadata(data.metadata);
+      setVideoDuration(data.metadata.duration);
+      setEndTime(data.metadata.duration);
+      setStatus("Video analyzed! Ready to create clips.");
+      setCurrentStep("create");
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Analysis failed.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleVideoLoaded = () => {
+    if (videoRef.current) {
+      setVideoDuration(videoRef.current.duration);
+      setEndTime(videoRef.current.duration);
+    }
+  };
+
+  const handleTimeUpdate = () => {
+    if (videoRef.current) {
+      setVideoCurrentTime(videoRef.current.currentTime);
+    }
+  };
+
+  const togglePlay = () => {
+    if (videoRef.current) {
+      if (isPlaying) {
+        videoRef.current.pause();
+      } else {
+        videoRef.current.play();
+      }
+      setIsPlaying(!isPlaying);
+    }
+  };
+
+  const setStartToCurrent = () => {
+    setStartTime(videoCurrentTime);
+  };
+
+  const setEndToCurrent = () => {
+    setEndTime(videoCurrentTime);
+  };
+
+  const seekTo = (time: number) => {
+    if (videoRef.current) {
+      videoRef.current.currentTime = time;
+      setVideoCurrentTime(time);
+    }
+  };
+
+  const createClip = async () => {
+    if (!uploadedFilename) return;
+    if (endTime <= startTime) {
+      setStatus("End time must be after start time.");
+      return;
+    }
+
+    setLoading(true);
+    setStatus("Creating clip...");
+
+    try {
+      const response = await fetch(`${API_BASE}/api/clips/${uploadedFilename}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          start_time: startTime,
+          end_time: endTime,
+          aspect_ratio: aspectRatio,
+          add_captions: !!captionText,
+          caption_text: captionText,
+        }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.detail || "Clip creation failed.");
+      }
+
+      const newClip: ClipResult = {
+        clip_filename: data.clip_filename,
+        duration: data.duration,
+        download_url: data.download_url,
+      };
+
+      setClips((prev) => [newClip, ...prev]);
+      setStatus(`Clip created! Duration: ${formatTime(data.duration)}`);
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Failed to create clip.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const autoGenerateClips = async () => {
+    if (!uploadedFilename) return;
+
+    setLoading(true);
+    setStatus("AI analyzing video for highlights...");
+
+    try {
+      const response = await fetch(`${API_BASE}/api/auto-clip/${uploadedFilename}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          target_duration: 30,
+          max_clips: 10,
+          aspect_ratio: aspectRatio,
+        }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.detail || "Auto-clipping failed.");
+      }
+
+      const successfulClips = data.results.filter((r: any) => r.success);
+      setAutoClipResults(successfulClips);
+      setClips((prev) => [...successfulClips, ...prev]);
+      setStatus(`Auto-generated ${successfulClips.length} clips!`);
+      setShowClipGallery(true);
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Auto-clipping failed.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const fetchClips = async () => {
+    try {
+      const response = await fetch(`${API_BASE}/api/clips/list`);
+      const data = await response.json();
+      if (response.ok) {
+        setClips(data.clips.map((c: any) => ({
+          clip_filename: c.filename,
+          duration: 0,
+          download_url: c.download_url,
+        })));
+      }
+    } catch (error) {
+      console.error("Failed to fetch clips:", error);
+    }
+  };
+
+  const deleteClip = async (filename: string) => {
+    try {
+      const response = await fetch(`${API_BASE}/api/clips/${filename}`, {
+        method: "DELETE",
+      });
+      if (response.ok) {
+        setClips((prev) => prev.filter((c) => c.clip_filename !== filename));
+        setAutoClipResults((prev) => prev.filter((c) => c.clip_filename !== filename));
+        setStatus("Clip deleted.");
+      }
+    } catch (error) {
+      setStatus("Failed to delete clip.");
+    }
+  };
+
+  const downloadClip = (url: string, filename: string) => {
+    const a = document.createElement("a");
+    a.href = `${API_BASE}${url}`;
+    a.download = filename;
+    a.click();
+  };
+
+  const resetApp = () => {
+    setFile(null);
+    setUploadedFilename(null);
+    setOriginalFilename(null);
+    setMetadata(null);
+    setVideoDuration(0);
+    setVideoCurrentTime(0);
+    setStartTime(0);
+    setEndTime(0);
+    setIsPlaying(false);
+    setCaptionText("");
+    setStatus("");
+    setCurrentStep("upload");
+    if (videoRef.current) {
+      videoRef.current.pause();
+      videoRef.current.src = "";
+    }
+  };
+
+  if (currentStep === "upload") {
+    return (
+      <main className="app">
+        <header className="header">
+          <h1>CLIPSTER<span>.</span></h1>
+          <p>AI-powered video clipping studio for Shorts & Reels</p>
+        </header>
+
+        <section className="upload-card">
+          <h2>Start creating clips</h2>
+          <p>Upload a video to get started. Best results with talking-head, podcast, or tutorial content.</p>
+
+          <label className="upload-area" onClick={() => document.getElementById("file-input")?.click()}>
+            <span className="upload-icon">↑</span>
+            <strong>{file ? file.name : "Choose a video"}</strong>
+            <span>MP4, MOV, MKV or WEBM · Up to 2GB</span>
+            <input
+              id="file-input"
+              type="file"
+              accept=".mp4,.mov,.mkv,.webm,video/*"
+              onChange={(event) => {
+                setFile(event.target.files?.[0] ?? null);
+                setStatus("");
+              }}
+            />
+          </label>
+
+          <button onClick={handleUpload} disabled={loading || !file} className="primary-btn">
+            {loading ? "Uploading..." : "Upload video"}
+          </button>
+
+          {status && <p className="status">{status}</p>}
+        </section>
+
+        <footer>CLIPSTER · LOCAL VIDEO WORKSPACE</footer>
+      </main>
+    );
+  }
+
   return (
     <main className="app">
       <header className="header">
         <h1>CLIPSTER<span>.</span></h1>
-        <p>AI-powered video clipping studio</p>
+        <p>{originalFilename}</p>
       </header>
 
-      <section className="upload-card">
-        <h2>Start creating clips</h2>
-        <p>Upload a video to get started.</p>
+      <div className="workspace">
+        <div className="main-panel">
+          {currentStep === "analyze" && metadata && (
+            <section className="card analysis-card">
+              <h3>Video Analysis</h3>
+              <div className="metadata-grid">
+                <div className="meta-item">
+                  <span className="meta-label">Duration</span>
+                  <span className="meta-value">{formatTime(metadata.duration)}</span>
+                </div>
+                <div className="meta-item">
+                  <span className="meta-label">File Size</span>
+                  <span className="meta-value">{(metadata.size / 1024 / 1024).toFixed(1)} MB</span>
+                </div>
+                <div className="meta-item">
+                  <span className="meta-label">Video Codec</span>
+                  <span className="meta-value">
+                    {metadata.streams.find((s: any) => s.codec_type === "video")?.codec_name || "N/A"}
+                  </span>
+                </div>
+                <div className="meta-item">
+                  <span className="meta-label">Resolution</span>
+                  <span className="meta-value">
+                    {metadata.streams.find((s: any) => s.codec_type === "video")?.width || "N/A"}×
+                    {metadata.streams.find((s: any) => s.codec_type === "video")?.height || "N/A"}
+                  </span>
+                </div>
+              </div>
+              <button onClick={() => setCurrentStep("create")} className="primary-btn">
+                Continue to Clip Creator
+              </button>
+            </section>
+          )}
 
-        <label className="upload-area">
-          <span className="upload-icon">↑</span>
-          <strong>
-            {file ? file.name : "Choose a video"}
-          </strong>
-          <span>MP4, MOV, MKV or WEBM</span>
+          {currentStep === "create" && (
+            <>
+              <section className="card video-player-card">
+                <div className="video-wrapper" style={{ aspectRatio: aspectRatio === "9:16" ? "9/16" : aspectRatio === "1:1" ? "1/1" : "16/9" }}>
+                  <video
+                    ref={videoRef}
+                    src={`${API_BASE}/api/upload/${uploadedFilename}`}
+                    onLoadedMetadata={handleVideoLoaded}
+                    onTimeUpdate={handleTimeUpdate}
+                    onEnded={() => setIsPlaying(false)}
+                    playsInline
+                    crossOrigin="anonymous"
+                  />
+                  {videoRef.current?.paused !== false && (
+                    <div className="play-overlay" onClick={togglePlay}>
+                      <svg viewBox="0 0 24 24" width="64" height="64" fill="white">
+                        <path d="M8 5v14l11-7z" />
+                      </svg>
+                    </div>
+                  )}
+                </div>
+                <div className="video-controls">
+                  <button onClick={togglePlay} className="control-btn">
+                    {isPlaying ? (
+                      <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z" /></svg>
+                    ) : (
+                      <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M8 5v14l11-7z" /></svg>
+                    )}
+                  </button>
+                  <div className="time-display">
+                    <span>{formatTime(videoCurrentTime)}</span>
+                    <span>/</span>
+                    <span>{formatTime(videoDuration)}</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={videoDuration}
+                    step={0.1}
+                    value={videoCurrentTime}
+                    onChange={(e) => seekTo(parseFloat(e.target.value))}
+                    className="timeline-scrubber"
+                  />
+                </div>
+              </section>
 
-          <input
-            type="file"
-            accept=".mp4,.mov,.mkv,.webm,video/*"
-            onChange={(event) => {
-              setFile(event.target.files?.[0] ?? null);
-              setStatus("");
-            }}
-          />
-        </label>
+              <section className="card clip-range-card">
+                <h3>Clip Range</h3>
+                <div className="range-controls">
+                  <div className="range-input">
+                    <label>Start: {formatTime(startTime)}</label>
+                    <input
+                      type="range"
+                      min={0}
+                      max={videoDuration}
+                      step={0.1}
+                      value={startTime}
+                      onChange={(e) => setStartTime(Math.min(parseFloat(e.target.value), endTime - 0.5))}
+                    />
+                    <button onClick={setStartToCurrent} className="secondary-btn">Set to Current</button>
+                  </div>
+                  <div className="range-input">
+                    <label>End: {formatTime(endTime)}</label>
+                    <input
+                      type="range"
+                      min={0}
+                      max={videoDuration}
+                      step={0.1}
+                      value={endTime}
+                      onChange={(e) => setEndTime(Math.max(parseFloat(e.target.value), startTime + 0.5))}
+                    />
+                    <button onClick={setEndToCurrent} className="secondary-btn">Set to Current</button>
+                  </div>
+                </div>
+                <div className="duration-preview">
+                  Duration: <strong>{formatTime(endTime - startTime)}</strong>
+                  {(endTime - startTime > 60) && <span className="warning"> ⚠ Over 60s - may not perform well on Shorts/Reels</span>}
+                  {(endTime - startTime < 3) && <span className="warning"> ⚠ Under 3s - too short</span>}
+                </div>
+              </section>
 
-        <button onClick={handleUpload} disabled={loading || !file}>
-          {loading ? "Uploading..." : "Upload video"}
-        </button>
+              <section className="card settings-card">
+                <h3>Shorts/Reels Settings</h3>
+                <div className="settings-grid">
+                  <div className="setting-group">
+                    <label>Aspect Ratio</label>
+                    <div className="ratio-buttons">
+                      {["9:16", "1:1", "original"].map((ratio) => (
+                        <button
+                          key={ratio}
+                          onClick={() => setAspectRatio(ratio as "original" | "9:16" | "1:1")}
+                          className={`ratio-btn ${aspectRatio === ratio ? "active" : ""}`}
+                        >
+                          {ratio === "9:16" && "📱 Shorts/Reels (9:16)"}
+                          {ratio === "1:1" && "⬜ Square (1:1)"}
+                          {ratio === "original" && "📺 Original"}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="setting-group">
+                    <label>Auto Captions (Optional)</label>
+                    <textarea
+                      value={captionText}
+                      onChange={(e) => setCaptionText(e.target.value)}
+                      placeholder="Enter caption text to burn into video..."
+                      rows={2}
+                      className="caption-input"
+                    />
+                    <span className="caption-hint">Leave empty for no captions. Position: bottom center.</span>
+                  </div>
+                </div>
+              </section>
 
-        {status && <p className="status">{status}</p>}
-      </section>
+              <section className="card actions-card">
+                <div className="action-buttons">
+                  <button onClick={createClip} disabled={loading || endTime <= startTime} className="primary-btn large">
+                    {loading ? "Creating..." : "Create Clip"}
+                  </button>
+                  <button onClick={autoGenerateClips} disabled={loading} className="secondary-btn large">
+                    {loading ? "AI Working..." : "🤖 Auto-Generate Clips (AI)"}
+                  </button>
+                </div>
+                {status && <p className={`status ${status.includes("error") || status.includes("failed") || status.includes("Failed") ? "error" : ""}`}>{status}</p>}
+              </section>
+            </>
+          )}
 
-      <footer>
-        CLIPSTER · LOCAL VIDEO WORKSPACE
-      </footer>
+          {(clips.length > 0 || autoClipResults.length > 0) && (
+            <section className="card clips-gallery">
+              <div className="gallery-header">
+                <h3>Generated Clips ({clips.length})</h3>
+                <button onClick={() => setShowClipGallery(!showClipGallery)} className="secondary-btn">
+                  {showClipGallery ? "Hide Gallery" : "Show Gallery"}
+                </button>
+              </div>
+
+              {showClipGallery && (
+                <div className="clips-grid">
+                  {clips.map((clip) => (
+                    <div key={clip.clip_filename} className="clip-item">
+                      <video
+                        src={`${API_BASE}${clip.download_url}`}
+                        controls
+                        preload="metadata"
+                        className="clip-preview"
+                      />
+                      <div className="clip-info">
+                        <span className="clip-filename">{clip.clip_filename}</span>
+                        <span className="clip-duration">{clip.duration > 0 ? formatTime(clip.duration) : "Unknown"}</span>
+                        {clip.viral_score && (
+                          <span className="viral-score">Viral Score: {clip.viral_score.toFixed(0)}</span>
+                        )}
+                        {clip.segment_type && (
+                          <span className="segment-type">{clip.segment_type}</span>
+                        )}
+                      </div>
+                      <div className="clip-actions">
+                        <button onClick={() => downloadClip(clip.download_url, clip.clip_filename)} className="secondary-btn small">
+                          Download
+                        </button>
+                        <button onClick={() => deleteClip(clip.clip_filename)} className="danger-btn small">
+                          Delete
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+        </div>
+
+        <aside className="sidebar">
+          <div className="card sidebar-card">
+            <h3>Workflow</h3>
+            <ol className="workflow-steps">
+              <li className={currentStep === "analyze" || currentStep === "create" ? "done" : ""}>
+                <span className="step-number">1</span> Upload Video
+              </li>
+              <li className={currentStep === "analyze" ? "active" : currentStep === "create" ? "done" : ""}>
+                <span className="step-number">2</span> Analyze Content
+              </li>
+              <li className={currentStep === "create" ? "active" : ""}>
+                <span className="step-number">3</span> Create Clips
+              </li>
+            </ol>
+          </div>
+
+          <div className="card sidebar-card">
+            <h3>Pro Tips for Revenue</h3>
+            <ul className="tips-list">
+              <li>🎯 Target 15-30 seconds for maximum retention</li>
+              <li>📱 Use 9:16 aspect ratio for Shorts/Reels/TikTok</li>
+              <li>🔥 Hook viewers in first 3 seconds</li>
+              <li>💬 Add captions - 85% watch without sound</li>
+              <li>🎵 Use trending audio when posting</li>
+              <li>📊 Post 1-3x daily for algorithm boost</li>
+              <li>🔁 Repurpose: 1 long video = 10+ shorts</li>
+            </ul>
+          </div>
+
+          <div className="card sidebar-card">
+            <h3>Quick Actions</h3>
+            <button onClick={fetchClips} className="secondary-btn full-width" disabled={loading}>
+              Refresh Clip Gallery
+            </button>
+            <button onClick={resetApp} className="secondary-btn full-width danger" disabled={loading}>
+              Start New Video
+            </button>
+          </div>
+        </aside>
+      </div>
+
+      <footer>CLIPSTER · LOCAL VIDEO WORKSPACE</footer>
     </main>
   );
 }
 
 export default App;
-
