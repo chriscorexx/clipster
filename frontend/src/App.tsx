@@ -1,4 +1,4 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import "./App.css";
 
 const API_BASE = "http://127.0.0.1:8000";
@@ -33,9 +33,33 @@ function App() {
   const [metadata, setMetadata] = useState<VideoMetadata | null>(null);
   const [currentStep, setCurrentStep] = useState<"upload" | "analyze" | "create">("upload");
 
-  const [clips, setClips] = useState<ClipResult[]>([]);
-  const [autoClipResults, setAutoClipResults] = useState<ClipResult[]>([]);
-  const [showClipGallery, setShowClipGallery] = useState(false);
+const [clips, setClips] = useState<ClipResult[]>(() => {
+    try {
+      const stored = localStorage.getItem(PROJECT_STORAGE_KEY);
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (Array.isArray(parsed.clips)) {
+          return parsed.clips;
+        }
+      }
+    } catch {
+      // ignore corrupt stored project
+    }
+    return [];
+  });
+const [autoClipResults, setAutoClipResults] = useState<ClipResult[]>([]);
+const [showClipGallery, setShowClipGallery] = useState(false);
+
+const [selectedClip, setSelectedClip] = useState<ClipResult | null>(null);
+const [clipMeta, setClipMeta] = useState<{
+  title: string;
+  description: string;
+  hashtags: string;
+  platform: string;
+}>({ title: "", description: "", hashtags: "", platform: "shorts" });
+const [metaLoading, setMetaLoading] = useState(false);
+
+const PROJECT_STORAGE_KEY = "clipster_project";
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const [videoDuration, setVideoDuration] = useState(0);
@@ -261,6 +285,69 @@ function App() {
     a.download = filename;
     a.click();
   };
+
+  const loadClipMeta = async (filename: string) => {
+    setMetaLoading(true);
+    try {
+      const response = await fetch(`${API_BASE}/api/clips/${filename}/meta`);
+      const data = await response.json();
+      if (response.ok) {
+        setClipMeta({
+          title: data.title || "",
+          description: data.description || "",
+          hashtags: data.hashtags || "",
+          platform: data.platform || "shorts",
+        });
+        setSelectedClip(clips.find((c) => c.clip_filename === filename) || null);
+      }
+    } catch (error) {
+      console.error("Failed to load clip meta:", error);
+    } finally {
+      setMetaLoading(false);
+    }
+  };
+
+  const saveClipMeta = async () => {
+    if (!selectedClip) return;
+    setMetaLoading(true);
+    try {
+      const response = await fetch(
+        `${API_BASE}/api/clips/${selectedClip.clip_filename}/meta`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(clipMeta),
+        }
+      );
+      if (response.ok) {
+        setStatus("Social post text saved.");
+      }
+    } catch (error) {
+      setStatus("Failed to save metadata.");
+    } finally {
+      setMetaLoading(false);
+    }
+  };
+
+  const copyToClipboard = (text: string) => {
+    navigator.clipboard.writeText(text);
+    setStatus("Copied to clipboard.");
+  };
+
+  const fullPostText = () => {
+    const parts = [clipMeta.title, clipMeta.description, clipMeta.hashtags]
+      .filter(Boolean)
+      .join("\n\n");
+    return parts.trim();
+  };
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(PROJECT_STORAGE_KEY, JSON.stringify({ clips }));
+    } catch {
+      // ignore storage failures
+    }
+  }, [clips]);
 
   const resetApp = () => {
     setFile(null);
@@ -519,6 +606,13 @@ function App() {
                         )}
                       </div>
                       <div className="clip-actions">
+                        <button
+                          onClick={() => loadClipMeta(clip.clip_filename)}
+                          className="secondary-btn small"
+                          disabled={loading}
+                        >
+                          Edit post
+                        </button>
                         <button onClick={() => downloadClip(clip.download_url, clip.clip_filename)} className="secondary-btn small">
                           Download
                         </button>
@@ -530,6 +624,79 @@ function App() {
                   ))}
                 </div>
               )}
+            </section>
+          )}
+
+          {selectedClip && (
+            <section className="card social-panel">
+              <div className="panel-header">
+                <h3>📱 Social post</h3>
+                <button onClick={() => setSelectedClip(null)} className="secondary-btn small">Close</button>
+              </div>
+              <div className="clip-row">
+                <video src={`${API_BASE}${selectedClip.download_url}`} controls preload="metadata" className="clip-preview" />
+                <div className="clip-meta-summary">
+                  <span className="clip-filename">{selectedClip.clip_filename}</span>
+                  {selectedClip.viral_score && <span className="viral-score">Viral score: {selectedClip.viral_score.toFixed(0)}</span>}
+                  {selectedClip.segment_type && <span className="segment-type">{selectedClip.segment_type}</span>}
+                </div>
+              </div>
+              <div className="form-group">
+                <label>Title</label>
+                <input
+                  value={clipMeta.title}
+                  onChange={(e) => setClipMeta({ ...clipMeta, title: e.target.value })}
+                  placeholder="Catchy title for your Short/Reel..."
+                  className="text-input"
+                />
+              </div>
+              <div className="form-group">
+                <label>Description</label>
+                <textarea
+                  value={clipMeta.description}
+                  onChange={(e) => setClipMeta({ ...clipMeta, description: e.target.value })}
+                  placeholder="Describe your clip..."
+                  rows={3}
+                  className="text-input caption-input"
+                />
+              </div>
+              <div className="form-group">
+                <label>Hashtags</label>
+                <input
+                  value={clipMeta.hashtags}
+                  onChange={(e) => setClipMeta({ ...clipMeta, hashtags: e.target.value })}
+                  placeholder="#shorts #reels #viral ..."
+                  className="text-input"
+                />
+              </div>
+              <div className="form-group">
+                <label>Platform</label>
+                <select
+                  value={clipMeta.platform}
+                  onChange={(e) => setClipMeta({ ...clipMeta, platform: e.target.value })}
+                  className="text-input"
+                >
+                  <option value="shorts">YouTube Shorts</option>
+                  <option value="reels">Instagram Reels</option>
+                  <option value="tiktok">TikTok</option>
+                  <option value="all">All platforms</option>
+                </select>
+              </div>
+              <div className="post-actions">
+                <button onClick={() => copyToClipboard(clipMeta.title)} className="secondary-btn small">Copy title</button>
+                <button onClick={() => copyToClipboard(clipMeta.description)} className="secondary-btn small">Copy description</button>
+                <button onClick={() => copyToClipboard(clipMeta.hashtags)} className="secondary-btn small">Copy hashtags</button>
+                <button onClick={() => copyToClipboard(fullPostText())} className="primary-btn">Copy full post</button>
+              </div>
+              <div className="post-actions">
+                <button onClick={() => downloadClip(selectedClip.download_url, selectedClip.clip_filename)} className="secondary-btn full-width">Download clip</button>
+                {metaLoading ? (
+                  <button className="secondary-btn full-width" disabled>Saving...</button>
+                ) : (
+                  <button onClick={saveClipMeta} className="secondary-btn full-width">Save to clip</button>
+                )}
+              </div>
+              <p className="hint">Tip: post 1-3x daily with a hook in the first 3 seconds for best reach.</p>
             </section>
           )}
         </div>
