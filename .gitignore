@@ -15,7 +15,12 @@ dist/
 # Uploaded and generated videos
 backend/uploads/
 backend/clips/
+clips/
 
 # Editor
 .vscode/
 .idea/
+
+# OS
+.DS_Store
+Thumbs.db
