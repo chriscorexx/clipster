@@ -1,13 +1,15 @@
-
 from pydantic import BaseModel
+from typing import Optional, List, Dict
 from fastapi.responses import FileResponse
+from fastapi import BackgroundTasks
 
-from services.clip_generator import generate_clip
+from services.clip_generator import generate_clip, generate_batch_clips, extract_audio
 from services.video_analyzer import analyze_video
+from services.auto_clipper import auto_generate_clips
 from pathlib import Path
 from uuid import uuid4
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, UploadFile, Query
 from fastapi.middleware.cors import CORSMiddleware
 
 app = FastAPI(
@@ -16,7 +18,6 @@ app = FastAPI(
     version="0.1.0",
 )
 
-# Allow requests from our React frontend
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -39,6 +40,21 @@ CLIP_DIR.mkdir(exist_ok=True)
 class ClipRequest(BaseModel):
     start_time: float
     end_time: float
+    aspect_ratio: Optional[str] = "original"
+    add_captions: Optional[bool] = False
+    caption_text: Optional[str] = None
+
+
+class BatchClipRequest(BaseModel):
+    segments: List[Dict]
+    aspect_ratio: Optional[str] = "9:16"
+
+
+class AutoClipRequest(BaseModel):
+    target_duration: Optional[float] = 30.0
+    max_clips: Optional[int] = 10
+    aspect_ratio: Optional[str] = "9:16"
+
 
 @app.get("/")
 def home():
@@ -85,6 +101,7 @@ async def upload_video(file: UploadFile = File(...)):
         "original_filename": file.filename,
     }
 
+
 @app.get("/api/analyze/{filename}")
 def analyze_uploaded_video(filename: str):
     safe_filename = Path(filename).name
@@ -118,6 +135,7 @@ def analyze_uploaded_video(filename: str):
             detail=str(error),
         )
 
+
 @app.post("/api/clips/{filename}")
 def create_clip(filename: str, request: ClipRequest):
 
@@ -148,6 +166,9 @@ def create_clip(filename: str, request: ClipRequest):
             video_path,
             request.start_time,
             request.end_time,
+            aspect_ratio=request.aspect_ratio,
+            add_captions=request.add_captions,
+            caption_text=request.caption_text,
         )
 
         return {
@@ -155,6 +176,69 @@ def create_clip(filename: str, request: ClipRequest):
             "clip_filename": clip_filename,
             "duration": request.end_time - request.start_time,
             "download_url": f"/api/clips/download/{clip_filename}",
+        }
+
+    except RuntimeError as error:
+        raise HTTPException(status_code=500, detail=str(error))
+
+
+@app.post("/api/clips/batch/{filename}")
+def create_batch_clips(filename: str, request: BatchClipRequest):
+
+    safe_filename = Path(filename).name
+
+    if safe_filename != filename:
+        raise HTTPException(status_code=400, detail="Invalid filename.")
+
+    video_path = UPLOAD_DIR / safe_filename
+
+    if not video_path.is_file():
+        raise HTTPException(status_code=404, detail="Video not found.")
+
+    try:
+        results = generate_batch_clips(
+            video_path,
+            request.segments,
+            aspect_ratio=request.aspect_ratio,
+        )
+
+        success_count = sum(1 for r in results if r["success"])
+
+        return {
+            "message": f"Batch generation complete: {success_count}/{len(results)} clips created",
+            "results": results,
+        }
+
+    except RuntimeError as error:
+        raise HTTPException(status_code=500, detail=str(error))
+
+
+@app.post("/api/auto-clip/{filename}")
+def auto_clip_video(filename: str, request: AutoClipRequest, background_tasks: BackgroundTasks):
+
+    safe_filename = Path(filename).name
+
+    if safe_filename != filename:
+        raise HTTPException(status_code=400, detail="Invalid filename.")
+
+    video_path = UPLOAD_DIR / safe_filename
+
+    if not video_path.is_file():
+        raise HTTPException(status_code=404, detail="Video not found.")
+
+    try:
+        results = auto_generate_clips(
+            video_path,
+            target_duration=request.target_duration,
+            max_clips=request.max_clips,
+            aspect_ratio=request.aspect_ratio,
+        )
+
+        success_count = sum(1 for r in results if r["success"])
+
+        return {
+            "message": f"Auto-clipping complete: {success_count}/{len(results)} clips generated",
+            "results": results,
         }
 
     except RuntimeError as error:
@@ -179,3 +263,43 @@ def download_clip(clip_filename: str):
         media_type="video/mp4",
         filename=safe_filename,
     )
+
+
+@app.get("/api/clips/list")
+def list_clips():
+    clips = []
+    for clip_path in CLIP_DIR.glob("*.mp4"):
+        stat = clip_path.stat()
+        clips.append({
+            "filename": clip_path.name,
+            "size": stat.st_size,
+            "created": stat.st_ctime,
+            "download_url": f"/api/clips/download/{clip_path.name}",
+        })
+
+    clips.sort(key=lambda x: x["created"], reverse=True)
+
+    return {
+        "clips": clips,
+        "count": len(clips),
+    }
+
+
+@app.delete("/api/clips/{clip_filename}")
+def delete_clip(clip_filename: str):
+
+    safe_filename = Path(clip_filename).name
+
+    if safe_filename != clip_filename:
+        raise HTTPException(status_code=400, detail="Invalid filename.")
+
+    clip_path = CLIP_DIR / safe_filename
+
+    if not clip_path.is_file():
+        raise HTTPException(status_code=404, detail="Clip not found.")
+
+    try:
+        clip_path.unlink()
+        return {"message": f"Clip {clip_filename} deleted successfully"}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
