@@ -102,7 +102,8 @@ def detect_audio_peaks(video_path: Path, percentile: float = 90) -> List[Dict]:
         return peaks[:20]
 
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-        raise RuntimeError("Audio peak detection failed.")
+        return []
+
     finally:
         audio_path.unlink(missing_ok=True)
 
@@ -184,7 +185,8 @@ def analyze_speech_segments(video_path: Path) -> List[Dict]:
         return speech_segments[:30]
 
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ValueError):
-        raise RuntimeError("Speech segment detection failed.")
+        return []
+
     finally:
         audio_path.unlink(missing_ok=True)
 

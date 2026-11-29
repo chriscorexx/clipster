@@ -8,6 +8,7 @@ from services.video_analyzer import analyze_video
 from services.auto_clipper import auto_generate_clips
 from pathlib import Path
 from uuid import uuid4
+import json
 
 from fastapi import FastAPI, File, HTTPException, UploadFile, Query
 from fastapi.middleware.cors import CORSMiddleware
@@ -43,17 +44,28 @@ class ClipRequest(BaseModel):
     aspect_ratio: Optional[str] = "original"
     add_captions: Optional[bool] = False
     caption_text: Optional[str] = None
+    brand_text: Optional[str] = None
+    brand_position: Optional[str] = "bottom-right"
 
 
 class BatchClipRequest(BaseModel):
     segments: List[Dict]
     aspect_ratio: Optional[str] = "9:16"
+    brand_text: Optional[str] = None
+    brand_position: Optional[str] = "bottom-right"
 
 
 class AutoClipRequest(BaseModel):
     target_duration: Optional[float] = 30.0
     max_clips: Optional[int] = 10
     aspect_ratio: Optional[str] = "9:16"
+
+
+class ClipMeta(BaseModel):
+    title: Optional[str] = ""
+    description: Optional[str] = ""
+    hashtags: Optional[str] = ""
+    platform: Optional[str] = "shorts"
 
 
 @app.get("/")
@@ -169,6 +181,8 @@ def create_clip(filename: str, request: ClipRequest):
             aspect_ratio=request.aspect_ratio,
             add_captions=request.add_captions,
             caption_text=request.caption_text,
+            brand_text=request.brand_text,
+            brand_position=request.brand_position,
         )
 
         return {
@@ -200,6 +214,8 @@ def create_batch_clips(filename: str, request: BatchClipRequest):
             video_path,
             request.segments,
             aspect_ratio=request.aspect_ratio,
+            brand_text=request.brand_text,
+            brand_position=request.brand_position,
         )
 
         success_count = sum(1 for r in results if r["success"])
@@ -319,6 +335,41 @@ def delete_clip(clip_filename: str):
 
     try:
         clip_path.unlink()
+        meta_path = CLIP_DIR / f"{safe_filename}.meta.json"
+        meta_path.unlink(missing_ok=True)
         return {"message": f"Clip {clip_filename} deleted successfully"}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+def _meta_path(clip_filename: str) -> Path:
+    return CLIP_DIR / f"{clip_filename}.meta.json"
+
+
+@app.get("/api/clips/{clip_filename}/meta")
+def get_clip_meta(clip_filename: str):
+    safe_filename = Path(clip_filename).name
+    if safe_filename != clip_filename:
+        raise HTTPException(status_code=400, detail="Invalid filename.")
+    meta_file = _meta_path(safe_filename)
+    if not meta_file.is_file():
+        return {"title": "", "description": "", "hashtags": "", "platform": "shorts"}
+    try:
+        return json.loads(meta_file.read_text())
+    except (json.JSONDecodeError, OSError):
+        return {"title": "", "description": "", "hashtags": "", "platform": "shorts"}
+
+
+@app.post("/api/clips/{clip_filename}/meta")
+def save_clip_meta(clip_filename: str, meta: ClipMeta):
+    safe_filename = Path(clip_filename).name
+    if safe_filename != clip_filename:
+        raise HTTPException(status_code=400, detail="Invalid filename.")
+    clip_path = CLIP_DIR / safe_filename
+    if not clip_path.is_file():
+        raise HTTPException(status_code=404, detail="Clip not found.")
+    try:
+        _meta_path(safe_filename).write_text(json.dumps(meta.model_dump(), indent=2))
+        return {"message": "Clip metadata saved.", "meta": meta.model_dump()}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

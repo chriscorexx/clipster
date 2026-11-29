@@ -1,11 +1,53 @@
 import subprocess
 from pathlib import Path
 from uuid import uuid4
-from typing import Optional, List, Dict
-import json
+from typing import Optional, List, Dict, Set
 
 CLIP_DIR = Path("clips")
 CLIP_DIR.mkdir(exist_ok=True)
+
+
+def _available_encoders() -> Set[str]:
+    """Return the set of video/audio encoder names ffmpeg can use."""
+    try:
+        result = subprocess.run(
+            ["ffmpeg", "-hide_banner", "-encoders"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        encoders: Set[str] = set()
+        for line in result.stdout.splitlines():
+            parts = line.split()
+            if len(parts) >= 2:
+                encoders.add(parts[1].strip())
+        return encoders
+    except (subprocess.SubprocessError, FileNotFoundError):
+        return set()
+
+
+def select_video_encoder(preferred: Optional[List[str]] = None) -> str:
+    """Pick the first available video encoder from a preference list."""
+    available = _available_encoders()
+    candidates = preferred or ["libopenh264", "h264_nvenc", "h264_vaapi", "mpeg4", "libxvid"]
+    for name in candidates:
+        if name in available:
+            return name
+    # Last-resort fallback: try anything that looks like a video encoder.
+    for name in available:
+        if name in {"mpeg4", "libxvid", "libopenh264", "h264_nvenc", "h264_vaapi"}:
+            return name
+    raise RuntimeError("No usable video encoder found in this ffmpeg build.")
+
+
+def select_audio_encoder(preferred: Optional[List[str]] = None) -> str:
+    available = _available_encoders()
+    candidates = preferred or ["aac", "libfdk_aac", "libmp3lame", "libopus", "libvorbis"]
+    for name in candidates:
+        if name in available:
+            return name
+    raise RuntimeError("No usable audio encoder found in this ffmpeg build.")
 
 
 def generate_clip(
@@ -15,23 +57,25 @@ def generate_clip(
     aspect_ratio: str = "original",
     add_captions: bool = False,
     caption_text: Optional[str] = None,
+    brand_text: Optional[str] = None,
+    brand_position: str = "bottom-right",
 ) -> str:
 
     duration = end_time - start_time
     filename = f"{uuid4()}.mp4"
     output_path = CLIP_DIR / filename
 
-    vf_filters = []
+    vf_filters: List[str] = []
 
     if aspect_ratio == "9:16":
         vf_filters.append(
-            "scale='if(gt(iw,ih),-2,1080)':'if(gt(iw,ih),1920,-2)',"
+            "scale=1080:1920:force_original_aspect_ratio=1:force_divisible_by=2,"
             "pad=1080:1920:(ow-iw)/2:(oh-ih)/2:color=black,"
             "setsar=1"
         )
     elif aspect_ratio == "1:1":
         vf_filters.append(
-            "scale='if(gt(iw,ih),-2,1080)':'if(gt(iw,ih),1080,-2)',"
+            "scale=1080:1080:force_original_aspect_ratio=1:force_divisible_by=2,"
             "pad=1080:1080:(ow-iw)/2:(oh-ih)/2:color=black,"
             "setsar=1"
         )
@@ -44,9 +88,29 @@ def generate_clip(
             f"x=(w-text_w)/2:y=h-th-100:box=1:boxcolor=black@0.7:boxborderw=10"
         )
 
+    if brand_text:
+        escaped_brand = brand_text.replace("'", r"\'").replace(":", r"\:")
+        margin = "16"
+        if brand_position == "top-left":
+            xy = f"x={margin}:y={margin}"
+        elif brand_position == "top-right":
+            xy = f"x=w-tw-{margin}:y={margin}"
+        elif brand_position == "bottom-left":
+            xy = f"x={margin}:y=h-th-{margin}"
+        else:
+            xy = f"x=w-tw-{margin}:y=h-th-{margin}"
+        vf_filters.append(
+            f"drawtext=text='{escaped_brand}':"
+            f"fontsize=32:fontcolor=white:fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:"
+            f"{xy}:box=1:boxcolor=black@0.5:boxborderw=6"
+        )
+
     vf_string = ",".join(vf_filters) if vf_filters else "null"
 
-    command = [
+    video_encoder = select_video_encoder()
+    audio_encoder = select_audio_encoder()
+
+    command: List[str] = [
         "ffmpeg",
         "-y",
         "-ss", str(start_time),
@@ -55,14 +119,18 @@ def generate_clip(
         "-vf", vf_string,
         "-map", "0:v:0",
         "-map", "0:a?",
-        "-c:v", "libx264",
-        "-preset", "medium",
-        "-crf", "23",
-        "-c:a", "aac",
+        "-c:v", video_encoder,
+        "-c:a", audio_encoder,
         "-b:a", "128k",
         "-movflags", "+faststart",
-        str(output_path),
     ]
+
+    if video_encoder == "libx264":
+        command.extend(["-preset", "medium", "-crf", "23"])
+    else:
+        command.extend(["-b:v", "2500k"])
+
+    command.append(str(output_path))
 
     try:
         subprocess.run(
@@ -77,13 +145,16 @@ def generate_clip(
 
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
         output_path.unlink(missing_ok=True)
-        raise RuntimeError(f"Could not generate video clip: {e.stderr if hasattr(e, 'stderr') else str(e)}")
+        stderr = e.stderr if hasattr(e, "stderr") and e.stderr else ""
+        raise RuntimeError(f"Could not generate video clip: {stderr or str(e)}")
 
 
 def generate_batch_clips(
     video_path: Path,
     segments: List[Dict],
     aspect_ratio: str = "9:16",
+    brand_text: Optional[str] = None,
+    brand_position: str = "bottom-right",
 ) -> List[Dict]:
 
     results = []
@@ -96,6 +167,8 @@ def generate_batch_clips(
                 aspect_ratio=aspect_ratio,
                 add_captions=segment.get("add_captions", False),
                 caption_text=segment.get("caption_text"),
+                brand_text=brand_text,
+                brand_position=segment.get("brand_position", brand_position),
             )
             results.append({
                 "success": True,
