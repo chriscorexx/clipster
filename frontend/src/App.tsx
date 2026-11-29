@@ -33,6 +33,9 @@ function App() {
   const [metadata, setMetadata] = useState<VideoMetadata | null>(null);
   const [currentStep, setCurrentStep] = useState<"upload" | "analyze" | "create">("upload");
 
+  const [ytUrl, setYtUrl] = useState("");
+  const [ytLoading, setYtLoading] = useState(false);
+
 const [clips, setClips] = useState<ClipResult[]>(() => {
     try {
       const stored = localStorage.getItem(PROJECT_STORAGE_KEY);
@@ -103,6 +106,45 @@ const PROJECT_STORAGE_KEY = "clipster_project";
       setStatus(error instanceof Error ? error.message : "Something went wrong.");
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleDownloadYouTube = async () => {
+    const url = ytUrl.trim();
+    if (!url) {
+      setStatus("Please paste a YouTube link.");
+      return;
+    }
+    if (!/youtube\.com|youtu\.be/.test(url)) {
+      setStatus("Paste a valid YouTube link.");
+      return;
+    }
+
+    setYtLoading(true);
+    setStatus("Downloading from YouTube...");
+
+    try {
+      const response = await fetch(`${API_BASE}/api/download-youtube`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.detail || "YouTube download failed.");
+      }
+
+      setUploadedFilename(data.filename);
+      setOriginalFilename(data.original_filename);
+      setStatus(`YouTube video ready. Analyzing...`);
+      setCurrentStep("analyze");
+      await analyzeVideo(data.filename);
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "YouTube download failed.");
+    } finally {
+      setYtLoading(false);
     }
   };
 
@@ -400,6 +442,31 @@ const PROJECT_STORAGE_KEY = "clipster_project";
           </button>
 
           {status && <p className="status">{status}</p>}
+
+          <section className="yt-card">
+            <h2>Or download from YouTube</h2>
+            <p>Paste a YouTube link (video, Short, or playlist URL) to pull it straight into Clipster.</p>
+
+            <div className="yt-input-row">
+              <input
+                id="yt-url-input"
+                type="text"
+                value={ytUrl}
+                onChange={(e) => setYtUrl(e.target.value)}
+                placeholder="https://youtube.com/watch?v=... or https://youtu.be/..."
+                className="text-input"
+              />
+              <button
+                onClick={handleDownloadYouTube}
+                disabled={ytLoading || !ytUrl.trim()}
+                className="primary-btn"
+              >
+                {ytLoading ? "Downloading..." : "Download from YouTube"}
+              </button>
+            </div>
+
+            <p className="yt-hint">Supports YouTube videos, Shorts, and youtu.be links.</p>
+          </section>
         </section>
 
         <footer>CLIPSTER · LOCAL VIDEO WORKSPACE</footer>

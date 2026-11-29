@@ -6,6 +6,7 @@ from fastapi import BackgroundTasks
 from services.clip_generator import generate_clip, generate_batch_clips, extract_audio
 from services.video_analyzer import analyze_video
 from services.auto_clipper import auto_generate_clips
+from services.youtube_downloader import download_youtube, is_youtube_url, extract_video_id
 from pathlib import Path
 from uuid import uuid4
 import json
@@ -46,6 +47,10 @@ class ClipRequest(BaseModel):
     caption_text: Optional[str] = None
     brand_text: Optional[str] = None
     brand_position: Optional[str] = "bottom-right"
+
+
+class YouTubeDownloadRequest(BaseModel):
+    url: str
 
 
 class BatchClipRequest(BaseModel):
@@ -111,6 +116,34 @@ async def upload_video(file: UploadFile = File(...)):
         "message": "Video uploaded successfully!",
         "filename": filename,
         "original_filename": file.filename,
+    }
+
+
+@app.post("/api/download-youtube")
+def download_from_youtube(request: YouTubeDownloadRequest):
+    url = (request.url or "").strip()
+
+    if not url:
+        raise HTTPException(status_code=400, detail="YouTube URL is required.")
+
+    if not is_youtube_url(url):
+        raise HTTPException(status_code=400, detail="Not a valid YouTube URL.")
+
+    video_id = extract_video_id(url)
+    output_name = f"yt_{video_id or uuid4().hex}.mp4"
+
+    try:
+        filename = download_youtube(url, output_name=output_name)
+    except RuntimeError as error:
+        raise HTTPException(status_code=500, detail=str(error))
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+
+    return {
+        "message": "YouTube video downloaded successfully!",
+        "filename": filename,
+        "original_filename": f"youtube_{video_id or 'video'}.mp4",
+        "video_id": video_id,
     }
 
 
