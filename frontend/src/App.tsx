@@ -17,6 +17,13 @@ interface ClipResult {
   segment_type?: string;
 }
 
+const CAPTION_STYLES: { id: string; label: string; preview: string }[] = [
+  { id: "classic", label: "Classic", preview: "Large bottom text" },
+  { id: "karaoke", label: "Karaoke", preview: "Center pop-up" },
+  { id: "subtitle", label: "Subtitle", preview: "Bottom bar" },
+  { id: "minimal", label: "Minimal", preview: "Small clean text" },
+];
+
 function formatTime(seconds: number): string {
   const mins = Math.floor(seconds / 60);
   const secs = Math.floor(seconds % 60);
@@ -33,36 +40,21 @@ function App() {
   const [metadata, setMetadata] = useState<VideoMetadata | null>(null);
   const [currentStep, setCurrentStep] = useState<"upload" | "analyze" | "create">("upload");
 
+  const [clips, setClips] = useState<ClipResult[]>([]);
+  const [autoClipResults, setAutoClipResults] = useState<ClipResult[]>([]);
+  const [showClipGallery, setShowClipGallery] = useState(false);
+
+  const [selectedClip, setSelectedClip] = useState<ClipResult | null>(null);
+  const [clipMeta, setClipMeta] = useState<{
+    title: string;
+    description: string;
+    hashtags: string;
+    platform: string;
+  }>({ title: "", description: "", hashtags: "", platform: "shorts" });
+  const [metaLoading, setMetaLoading] = useState(false);
+
   const [ytUrl, setYtUrl] = useState("");
   const [ytLoading, setYtLoading] = useState(false);
-
-const [clips, setClips] = useState<ClipResult[]>(() => {
-    try {
-      const stored = localStorage.getItem(PROJECT_STORAGE_KEY);
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed.clips)) {
-          return parsed.clips;
-        }
-      }
-    } catch {
-      // ignore corrupt stored project
-    }
-    return [];
-  });
-const [autoClipResults, setAutoClipResults] = useState<ClipResult[]>([]);
-const [showClipGallery, setShowClipGallery] = useState(false);
-
-const [selectedClip, setSelectedClip] = useState<ClipResult | null>(null);
-const [clipMeta, setClipMeta] = useState<{
-  title: string;
-  description: string;
-  hashtags: string;
-  platform: string;
-}>({ title: "", description: "", hashtags: "", platform: "shorts" });
-const [metaLoading, setMetaLoading] = useState(false);
-
-const PROJECT_STORAGE_KEY = "clipster_project";
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const [videoDuration, setVideoDuration] = useState(0);
@@ -72,6 +64,12 @@ const PROJECT_STORAGE_KEY = "clipster_project";
   const [isPlaying, setIsPlaying] = useState(false);
   const [aspectRatio, setAspectRatio] = useState<"original" | "9:16" | "1:1">("9:16");
   const [captionText, setCaptionText] = useState("");
+  const [captionStyle, setCaptionStyle] = useState("classic");
+  const [addCaptions, setAddCaptions] = useState(true);
+  const [brandText, setBrandText] = useState("CLIPSTER");
+  const [brandPosition, setBrandPosition] = useState("bottom-right");
+
+  const PROJECT_STORAGE_KEY = "clipster_project";
 
   const handleUpload = async () => {
     if (!file) {
@@ -104,6 +102,30 @@ const PROJECT_STORAGE_KEY = "clipster_project";
       await analyzeVideo(data.filename);
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "Something went wrong.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const analyzeVideo = async (filename: string) => {
+    setLoading(true);
+    setStatus("Analyzing video...");
+
+    try {
+      const response = await fetch(`${API_BASE}/api/analyze/${filename}`);
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.detail || "Analysis failed.");
+      }
+
+      setMetadata(data.metadata);
+      setVideoDuration(data.metadata.duration);
+      setEndTime(data.metadata.duration);
+      setStatus("Video analyzed! Ready to create clips.");
+      setCurrentStep("create");
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Analysis failed.");
     } finally {
       setLoading(false);
     }
@@ -145,30 +167,6 @@ const PROJECT_STORAGE_KEY = "clipster_project";
       setStatus(error instanceof Error ? error.message : "YouTube download failed.");
     } finally {
       setYtLoading(false);
-    }
-  };
-
-  const analyzeVideo = async (filename: string) => {
-    setLoading(true);
-    setStatus("Analyzing video...");
-
-    try {
-      const response = await fetch(`${API_BASE}/api/analyze/${filename}`);
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.detail || "Analysis failed.");
-      }
-
-      setMetadata(data.metadata);
-      setVideoDuration(data.metadata.duration);
-      setEndTime(data.metadata.duration);
-      setStatus("Video analyzed! Ready to create clips.");
-      setCurrentStep("create");
-    } catch (error) {
-      setStatus(error instanceof Error ? error.message : "Analysis failed.");
-    } finally {
-      setLoading(false);
     }
   };
 
@@ -229,8 +227,11 @@ const PROJECT_STORAGE_KEY = "clipster_project";
           start_time: startTime,
           end_time: endTime,
           aspect_ratio: aspectRatio,
-          add_captions: !!captionText,
+          add_captions: addCaptions && !!captionText,
           caption_text: captionText,
+          caption_style: captionStyle,
+          brand_text: brandText,
+          brand_position: brandPosition,
         }),
       });
 
@@ -259,7 +260,7 @@ const PROJECT_STORAGE_KEY = "clipster_project";
     if (!uploadedFilename) return;
 
     setLoading(true);
-    setStatus("AI analyzing video for highlights...");
+    setStatus("AI finding viral moments...");
 
     try {
       const response = await fetch(`${API_BASE}/api/auto-clip/${uploadedFilename}`, {
@@ -269,6 +270,7 @@ const PROJECT_STORAGE_KEY = "clipster_project";
           target_duration: 30,
           max_clips: 10,
           aspect_ratio: aspectRatio,
+          caption_style: captionStyle,
         }),
       });
 
@@ -281,7 +283,7 @@ const PROJECT_STORAGE_KEY = "clipster_project";
       const successfulClips = data.results.filter((r: any) => r.success);
       setAutoClipResults(successfulClips);
       setClips((prev) => [...successfulClips, ...prev]);
-      setStatus(`Auto-generated ${successfulClips.length} clips!`);
+      setStatus(`AI generated ${successfulClips.length} viral clips!`);
       setShowClipGallery(true);
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "Auto-clipping failed.");
@@ -385,42 +387,37 @@ const PROJECT_STORAGE_KEY = "clipster_project";
 
   useEffect(() => {
     try {
+      const stored = localStorage.getItem(PROJECT_STORAGE_KEY);
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (Array.isArray(parsed.clips)) {
+          setClips(parsed.clips);
+        }
+      }
+    } catch {
+      // ignore corrupt stored project
+    }
+  }, []);
+
+  useEffect(() => {
+    try {
       localStorage.setItem(PROJECT_STORAGE_KEY, JSON.stringify({ clips }));
     } catch {
       // ignore storage failures
     }
   }, [clips]);
 
-  const resetApp = () => {
-    setFile(null);
-    setUploadedFilename(null);
-    setOriginalFilename(null);
-    setMetadata(null);
-    setVideoDuration(0);
-    setVideoCurrentTime(0);
-    setStartTime(0);
-    setEndTime(0);
-    setIsPlaying(false);
-    setCaptionText("");
-    setStatus("");
-    setCurrentStep("upload");
-    if (videoRef.current) {
-      videoRef.current.pause();
-      videoRef.current.src = "";
-    }
-  };
-
   if (currentStep === "upload") {
     return (
       <main className="app">
         <header className="header">
-          <h1>CLIPSTER<span>.</span></h1>
-          <p>AI-powered video clipping studio for Shorts & Reels</p>
+          <div className="logo">CLIPSTER<span>.</span></div>
+          <p>Turn long videos into viral Shorts &amp; Reels with AI</p>
         </header>
 
         <section className="upload-card">
-          <h2>Start creating clips</h2>
-          <p>Upload a video to get started. Best results with talking-head, podcast, or tutorial content.</p>
+          <h2>Start with a video</h2>
+          <p>Upload a file or paste a YouTube link. AI will find the best moments to clip.</p>
 
           <label className="upload-area" onClick={() => document.getElementById("file-input")?.click()}>
             <span className="upload-icon">↑</span>
@@ -441,11 +438,9 @@ const PROJECT_STORAGE_KEY = "clipster_project";
             {loading ? "Uploading..." : "Upload video"}
           </button>
 
-          {status && <p className="status">{status}</p>}
-
           <section className="yt-card">
-            <h2>Or download from YouTube</h2>
-            <p>Paste a YouTube link (video, Short, or playlist URL) to pull it straight into Clipster.</p>
+            <h2>Or import from YouTube</h2>
+            <p>Paste a YouTube link (video, Short, or youtu.be) to pull it straight into Clipster.</p>
 
             <div className="yt-input-row">
               <input
@@ -453,7 +448,7 @@ const PROJECT_STORAGE_KEY = "clipster_project";
                 type="text"
                 value={ytUrl}
                 onChange={(e) => setYtUrl(e.target.value)}
-                placeholder="https://youtube.com/watch?v=... or https://youtu.be/..."
+                placeholder="https://youtube.com/watch?v=..."
                 className="text-input"
               />
               <button
@@ -467,6 +462,8 @@ const PROJECT_STORAGE_KEY = "clipster_project";
 
             <p className="yt-hint">Supports YouTube videos, Shorts, and youtu.be links.</p>
           </section>
+
+          {status && <p className="status">{status}</p>}
         </section>
 
         <footer>CLIPSTER · LOCAL VIDEO WORKSPACE</footer>
@@ -477,7 +474,7 @@ const PROJECT_STORAGE_KEY = "clipster_project";
   return (
     <main className="app">
       <header className="header">
-        <h1>CLIPSTER<span>.</span></h1>
+        <div className="logo">CLIPSTER<span>.</span></div>
         <p>{originalFilename}</p>
       </header>
 
@@ -573,8 +570,9 @@ const PROJECT_STORAGE_KEY = "clipster_project";
                       step={0.1}
                       value={startTime}
                       onChange={(e) => setStartTime(Math.min(parseFloat(e.target.value), endTime - 0.5))}
+                      className="timeline-scrubber"
                     />
-                    <button onClick={setStartToCurrent} className="secondary-btn">Set to Current</button>
+                    <button onClick={setStartToCurrent} className="secondary-btn small">Set to Current</button>
                   </div>
                   <div className="range-input">
                     <label>End: {formatTime(endTime)}</label>
@@ -585,14 +583,15 @@ const PROJECT_STORAGE_KEY = "clipster_project";
                       step={0.1}
                       value={endTime}
                       onChange={(e) => setEndTime(Math.max(parseFloat(e.target.value), startTime + 0.5))}
+                      className="timeline-scrubber"
                     />
-                    <button onClick={setEndToCurrent} className="secondary-btn">Set to Current</button>
+                    <button onClick={setEndToCurrent} className="secondary-btn small">Set to Current</button>
                   </div>
                 </div>
                 <div className="duration-preview">
                   Duration: <strong>{formatTime(endTime - startTime)}</strong>
-                  {(endTime - startTime > 60) && <span className="warning"> ⚠ Over 60s - may not perform well on Shorts/Reels</span>}
-                  {(endTime - startTime < 3) && <span className="warning"> ⚠ Under 3s - too short</span>}
+                  {(endTime - startTime > 60) && <span className="warning"> ⚠ Over 60s</span>}
+                  {(endTime - startTime < 3) && <span className="warning"> ⚠ Too short</span>}
                 </div>
               </section>
 
@@ -616,26 +615,67 @@ const PROJECT_STORAGE_KEY = "clipster_project";
                     </div>
                   </div>
                   <div className="setting-group">
-                    <label>Auto Captions (Optional)</label>
-                    <textarea
-                      value={captionText}
-                      onChange={(e) => setCaptionText(e.target.value)}
-                      placeholder="Enter caption text to burn into video..."
-                      rows={2}
-                      className="caption-input"
+                    <label>Auto Captions</label>
+                    <div className="caption-controls">
+                      <label className="toggle-label">
+                        <input
+                          type="checkbox"
+                          checked={addCaptions}
+                          onChange={(e) => setAddCaptions(e.target.checked)}
+                        />
+                        Enable captions
+                      </label>
+                      <select
+                        value={captionStyle}
+                        onChange={(e) => setCaptionStyle(e.target.value as any)}
+                        className="text-input caption-style-select"
+                      >
+                        {CAPTION_STYLES.map((s) => (
+                          <option key={s.id} value={s.id}>{s.label}</option>
+                        ))}
+                      </select>
+                    </div>
+                    {addCaptions && (
+                      <textarea
+                        value={captionText}
+                        onChange={(e) => setCaptionText(e.target.value)}
+                        placeholder="Caption text to burn into video..."
+                        rows={2}
+                        className="caption-input"
+                      />
+                    )}
+                  </div>
+                  <div className="setting-group">
+                    <label>Brand / Watermark</label>
+                    <input
+                      value={brandText}
+                      onChange={(e) => setBrandText(e.target.value)}
+                      placeholder="e.g. CLIPSTER"
+                      className="text-input"
                     />
-                    <span className="caption-hint">Leave empty for no captions. Position: bottom center.</span>
+                    <div className="ratio-buttons" style={{ marginTop: 8 }}>
+                      {["bottom-right", "bottom-left", "top-right", "top-left"].map((pos) => (
+                        <button
+                          key={pos}
+                          onClick={() => setBrandPosition(pos as any)}
+                          className={`ratio-btn ${brandPosition === pos ? "active" : ""}`}
+                          style={{ fontSize: 12, padding: 8, textTransform: "uppercase", letterSpacing: 1 }}
+                        >
+                          {pos}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
               </section>
 
               <section className="card actions-card">
                 <div className="action-buttons">
+                  <button onClick={autoGenerateClips} disabled={loading} className="primary-btn large hero-btn">
+                    {loading ? "🤖 AI Finding Viral Moments..." : "🤖 Auto-Generate Viral Clips (AI)"}
+                  </button>
                   <button onClick={createClip} disabled={loading || endTime <= startTime} className="primary-btn large">
                     {loading ? "Creating..." : "Create Clip"}
-                  </button>
-                  <button onClick={autoGenerateClips} disabled={loading} className="secondary-btn large">
-                    {loading ? "AI Working..." : "🤖 Auto-Generate Clips (AI)"}
                   </button>
                 </div>
                 {status && <p className={`status ${status.includes("error") || status.includes("failed") || status.includes("Failed") ? "error" : ""}`}>{status}</p>}
@@ -647,30 +687,39 @@ const PROJECT_STORAGE_KEY = "clipster_project";
             <section className="card clips-gallery">
               <div className="gallery-header">
                 <h3>Generated Clips ({clips.length})</h3>
-                <button onClick={() => setShowClipGallery(!showClipGallery)} className="secondary-btn">
-                  {showClipGallery ? "Hide Gallery" : "Show Gallery"}
-                </button>
+                <div className="gallery-actions">
+                  <button onClick={() => setShowClipGallery(!showClipGallery)} className="secondary-btn small">
+                    {showClipGallery ? "Hide Gallery" : "Show Gallery"}
+                  </button>
+                  <button onClick={fetchClips} className="secondary-btn small" disabled={loading}>
+                    Refresh
+                  </button>
+                </div>
               </div>
 
               {showClipGallery && (
                 <div className="clips-grid">
                   {clips.map((clip) => (
                     <div key={clip.clip_filename} className="clip-item">
-                      <video
-                        src={`${API_BASE}${clip.download_url}`}
-                        controls
-                        preload="metadata"
-                        className="clip-preview"
-                      />
+                      <div className="clip-preview-wrap">
+                        <video
+                          src={`${API_BASE}${clip.download_url}`}
+                          controls
+                          preload="metadata"
+                          className="clip-preview"
+                        />
+                        {clip.viral_score !== undefined && (
+                          <div className={`viral-badge ${clip.viral_score >= 75 ? "hot" : clip.viral_score >= 50 ? "warm" : "cold"}`}>
+                            Viral {Math.round(clip.viral_score)}
+                          </div>
+                        )}
+                        {clip.segment_type && (
+                          <div className="segment-chip">{clip.segment_type}</div>
+                        )}
+                      </div>
                       <div className="clip-info">
                         <span className="clip-filename">{clip.clip_filename}</span>
                         <span className="clip-duration">{clip.duration > 0 ? formatTime(clip.duration) : "Unknown"}</span>
-                        {clip.viral_score && (
-                          <span className="viral-score">Viral Score: {clip.viral_score.toFixed(0)}</span>
-                        )}
-                        {clip.segment_type && (
-                          <span className="segment-type">{clip.segment_type}</span>
-                        )}
                       </div>
                       <div className="clip-actions">
                         <button
@@ -704,7 +753,7 @@ const PROJECT_STORAGE_KEY = "clipster_project";
                 <video src={`${API_BASE}${selectedClip.download_url}`} controls preload="metadata" className="clip-preview" />
                 <div className="clip-meta-summary">
                   <span className="clip-filename">{selectedClip.clip_filename}</span>
-                  {selectedClip.viral_score && <span className="viral-score">Viral score: {selectedClip.viral_score.toFixed(0)}</span>}
+                  {selectedClip.viral_score !== undefined && <span className="viral-score">Viral score: {selectedClip.viral_score.toFixed(0)}</span>}
                   {selectedClip.segment_type && <span className="segment-type">{selectedClip.segment_type}</span>}
                 </div>
               </div>
@@ -773,15 +822,28 @@ const PROJECT_STORAGE_KEY = "clipster_project";
             <h3>Workflow</h3>
             <ol className="workflow-steps">
               <li className={currentStep === "analyze" || currentStep === "create" ? "done" : ""}>
-                <span className="step-number">1</span> Upload Video
+                <span className="step-number">1</span> Import Video
               </li>
               <li className={currentStep === "analyze" ? "active" : currentStep === "create" ? "done" : ""}>
                 <span className="step-number">2</span> Analyze Content
               </li>
               <li className={currentStep === "create" ? "active" : ""}>
-                <span className="step-number">3</span> Create Clips
+                <span className="step-number">3</span> Create &amp; Export
               </li>
             </ol>
+          </div>
+
+          <div className="card sidebar-card">
+            <h3>Caption Templates</h3>
+            <div className="template-list">
+              {CAPTION_STYLES.map((t) => (
+                <div key={t.id} className={`template-item ${captionStyle === t.id ? "active" : ""}`} onClick={() => setCaptionStyle(t.id as any)}>
+                  <span className="template-dot"></span>
+                  <span className="template-label">{t.label}</span>
+                  <span className="template-preview">{t.preview}</span>
+                </div>
+              ))}
+            </div>
           </div>
 
           <div className="card sidebar-card">
@@ -802,7 +864,7 @@ const PROJECT_STORAGE_KEY = "clipster_project";
             <button onClick={fetchClips} className="secondary-btn full-width" disabled={loading}>
               Refresh Clip Gallery
             </button>
-            <button onClick={resetApp} className="secondary-btn full-width danger" disabled={loading}>
+            <button onClick={() => { setCurrentStep("upload"); setFile(null); setUploadedFilename(null); setOriginalFilename(null); setMetadata(null); setVideoDuration(0); setVideoCurrentTime(0); setStartTime(0); setEndTime(0); setIsPlaying(false); setCaptionText(""); setStatus(""); if (videoRef.current) { videoRef.current.pause(); videoRef.current.src = ""; } }} className="secondary-btn full-width danger" disabled={loading}>
               Start New Video
             </button>
           </div>

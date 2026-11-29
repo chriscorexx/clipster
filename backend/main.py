@@ -45,6 +45,7 @@ class ClipRequest(BaseModel):
     aspect_ratio: Optional[str] = "original"
     add_captions: Optional[bool] = False
     caption_text: Optional[str] = None
+    caption_style: Optional[str] = "classic"
     brand_text: Optional[str] = None
     brand_position: Optional[str] = "bottom-right"
 
@@ -58,12 +59,14 @@ class BatchClipRequest(BaseModel):
     aspect_ratio: Optional[str] = "9:16"
     brand_text: Optional[str] = None
     brand_position: Optional[str] = "bottom-right"
+    caption_style: Optional[str] = "classic"
 
 
 class AutoClipRequest(BaseModel):
     target_duration: Optional[float] = 30.0
     max_clips: Optional[int] = 10
     aspect_ratio: Optional[str] = "9:16"
+    caption_style: Optional[str] = "classic"
 
 
 class ClipMeta(BaseModel):
@@ -214,6 +217,7 @@ def create_clip(filename: str, request: ClipRequest):
             aspect_ratio=request.aspect_ratio,
             add_captions=request.add_captions,
             caption_text=request.caption_text,
+            caption_style=request.caption_style,
             brand_text=request.brand_text,
             brand_position=request.brand_position,
         )
@@ -249,6 +253,7 @@ def create_batch_clips(filename: str, request: BatchClipRequest):
             aspect_ratio=request.aspect_ratio,
             brand_text=request.brand_text,
             brand_position=request.brand_position,
+            caption_style=request.caption_style,
         )
 
         success_count = sum(1 for r in results if r["success"])
@@ -281,6 +286,7 @@ def auto_clip_video(filename: str, request: AutoClipRequest, background_tasks: B
             target_duration=request.target_duration,
             max_clips=request.max_clips,
             aspect_ratio=request.aspect_ratio,
+            caption_style=request.caption_style,
         )
 
         success_count = sum(1 for r in results if r["success"])

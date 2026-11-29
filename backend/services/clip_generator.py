@@ -57,6 +57,7 @@ def generate_clip(
     aspect_ratio: str = "original",
     add_captions: bool = False,
     caption_text: Optional[str] = None,
+    caption_style: str = "classic",
     brand_text: Optional[str] = None,
     brand_position: str = "bottom-right",
 ) -> str:
@@ -82,11 +83,42 @@ def generate_clip(
 
     if add_captions and caption_text:
         escaped_text = caption_text.replace("'", r"\'").replace(":", r"\:")
-        vf_filters.append(
-            f"drawtext=text='{escaped_text}':"
-            f"fontsize=48:fontcolor=white:fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:"
-            f"x=(w-text_w)/2:y=h-th-100:box=1:boxcolor=black@0.7:boxborderw=10"
-        )
+        font = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+
+        if caption_style == "karaoke":
+            # Center pop-up style (opus karaoke look), animates in for the clip duration.
+            fade_in = f"enable='between(t,0,{min(0.6,duration)})'"
+            vf_filters.append(
+                f"drawtext=text='{escaped_text}':"
+                f"fontsize=64:fontcolor=yellow:fontfile={font}:"
+                f"x=(w-text_w)/2:y=(h-text_h)/2:"
+                f"box=1:boxcolor=black@0.85:boxborderw=14:"
+                f"{fade_in}"
+            )
+        elif caption_style == "subtitle":
+            # Bottom bar with colored fill, like classic subtitle reels.
+            vf_filters.append(
+                f"drawtext=text='{escaped_text}':"
+                f"fontsize=46:fontcolor=white:fontfile={font}:"
+                f"x=(w-text_w)/2:y=h-th-140:"
+                f"box=1:boxcolor=0x000000CC:boxborderw=20"
+            )
+        elif caption_style == "minimal":
+            # Small, clean bottom text.
+            vf_filters.append(
+                f"drawtext=text='{escaped_text}':"
+                f"fontsize=34:fontcolor=white:fontfile={font}:"
+                f"x=(w-text_w)/2:y=h-th-60:"
+                f"box=0"
+            )
+        else:
+            # Classic: large bottom-center with strong outline.
+            vf_filters.append(
+                f"drawtext=text='{escaped_text}':"
+                f"fontsize=52:fontcolor=white:fontfile={font}:"
+                f"x=(w-text_w)/2:y=h-th-110:"
+                f"box=1:boxcolor=black@0.75:boxborderw=12"
+            )
 
     if brand_text:
         escaped_brand = brand_text.replace("'", r"\'").replace(":", r"\:")
@@ -155,6 +187,7 @@ def generate_batch_clips(
     aspect_ratio: str = "9:16",
     brand_text: Optional[str] = None,
     brand_position: str = "bottom-right",
+    caption_style: str = "classic",
 ) -> List[Dict]:
 
     results = []
@@ -167,6 +200,7 @@ def generate_batch_clips(
                 aspect_ratio=aspect_ratio,
                 add_captions=segment.get("add_captions", False),
                 caption_text=segment.get("caption_text"),
+                caption_style=segment.get("caption_style", caption_style),
                 brand_text=brand_text,
                 brand_position=segment.get("brand_position", brand_position),
             )

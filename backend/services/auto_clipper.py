@@ -282,6 +282,7 @@ def auto_generate_clips(
     target_duration: float = 30.0,
     max_clips: int = 10,
     aspect_ratio: str = "9:16",
+    caption_style: str = "classic",
 ) -> List[Dict]:
 
     scenes = detect_scenes(video_path)
@@ -304,11 +305,17 @@ def auto_generate_clips(
             "start_time": s["start_time"],
             "end_time": s["end_time"],
             "add_captions": False,
+            "caption_style": caption_style,
         }
         for s in scored_segments
     ]
 
-    results = generate_batch_clips(video_path, segments_for_generation, aspect_ratio)
+    results = generate_batch_clips(
+        video_path,
+        segments_for_generation,
+        aspect_ratio=aspect_ratio,
+        caption_style=caption_style,
+    )
 
     for i, result in enumerate(results):
         if result["success"] and i < len(scored_segments):
