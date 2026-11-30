@@ -1,149 +1,249 @@
-# Clipster - AI Video Clipping Studio
 
-Transform long-form videos into viral Shorts, Reels, and TikToks with AI-powered highlight detection.
+# ✂️ Clipster
 
-## Features
+### Turn long videos into moments worth sharing.
 
-- **🎬 Video Upload & Analysis** - Drag & drop upload with instant metadata extraction
-- **✂️ Manual Clip Creator** - Precision timeline scrubber with frame-accurate selection
-- **🤖 AI Auto-Clipping** - Automatic highlight detection using scene changes, audio peaks, and speech segments
-- **📱 Aspect Ratio Conversion** - 9:16 (Shorts/Reels), 1:1 (Square), or Original
-- **💬 Burned-in Captions** - Optional caption overlay for silent viewing
-- **📊 Viral Scoring** - AI ranks clips by engagement potential
-- **📁 Clip Gallery** - Preview, download, and manage generated clips
-- **💰 Revenue-Focused** - Built for content creators monetizing short-form video
+**Clipster** is an open-source, local-first video clipping studio designed to help content creators transform long-form videos into short, shareable content.
 
-## Quick Start
+Upload a video, analyze its metadata, select the moments you want, and generate downloadable clips — all through your own local workspace.
+
+> 🚧 **Status: Early Development**
+>
+> Clipster is actively being developed. Core video upload, metadata extraction, manual clip generation, and downloading are working. AI-powered highlight detection and advanced editing capabilities are planned.
+
+---
+
+## ✨ Features
+
+### Currently Available
+
+- 🎬 **Video Upload** — Upload MP4, MOV, MKV and WEBM videos.
+- 🔍 **Video Analysis** — Extract duration, resolution, codec, frame rate and file size using FFprobe.
+- ✂️ **Manual Clip Generation** — Extract clips using custom start and end timestamps.
+- ⚡ **FFmpeg Processing** — Generate video clips using FFmpeg.
+- 📥 **MP4 Export** — Download generated clips directly through the API.
+- 🖥️ **Local Processing** — Process videos locally through your own backend.
+
+### Planned Features
+
+- 🤖 **AI Highlight Detection** — Automatically identify interesting moments in long videos.
+- 📱 **Aspect Ratio Conversion** — Export videos in 9:16, 1:1 and original formats.
+- 💬 **Automatic Captions** — Generate and burn subtitles into clips.
+- 📊 **Highlight Ranking** — Score potential clips based on content and engagement signals.
+- 📁 **Clip Gallery** — Preview, organize and manage generated clips.
+- ⚙️ **Batch Processing** — Generate multiple clips from a single video.
+
+---
+
+## 🛠️ Tech Stack
+
+| Component           | Technology        |
+| ------------------- | ----------------- |
+| Frontend            | React, TypeScript |
+| Build Tool          | Vite              |
+| Backend             | Python, FastAPI   |
+| Video Processing    | FFmpeg            |
+| Metadata Extraction | FFprobe           |
+| API Communication   | REST              |
+
+---
+
+## 🚀 Getting Started
 
 ### Prerequisites
 
-- **Python 3.10+**
-- **Node.js 18+**
-- **FFmpeg** (includes ffprobe)
+Make sure you have installed:
+
+- Python 3.10+
+- Node.js 18+
+- npm
+- FFmpeg and FFprobe
+- Git
+
+Verify FFmpeg:
 
 ```bash
-# Ubuntu/Debian
-sudo apt install ffmpeg
-
-# macOS
-brew install ffmpeg
-
-# Windows
-winget install ffmpeg
-# or choco install ffmpeg
+ffmpeg -version
+ffprobe -version
 ```
 
-### Automated Startup (Linux/macOS)
+### 1. Clone the repository
 
 ```bash
-chmod +x start.sh
-./start.sh
+git clone https://github.com/chriscorexx/clipster.git
+
+cd clipster
 ```
 
-### Automated Startup (Windows)
+### 2. Set up the backend
 
-```cmd
-start.bat
-```
-
-### Manual Startup
-
-**Terminal 1 - Backend:**
 ```bash
 cd backend
-python -m venv venv
-source venv/bin/activate  # Windows: venv\Scripts\activate
-pip install -r requirements.txt
-uvicorn main:app --reload --host 127.0.0.1 --port 8000
+
+python -m venv .venv
 ```
 
-**Terminal 2 - Frontend:**
+Activate the virtual environment:
+
+**Linux / macOS**
+
 ```bash
-cd frontend
+source .venv/bin/activate
+```
+
+**Windows**
+
+```powershell
+.venv\Scripts\activate
+```
+
+Install dependencies:
+
+```bash
+pip install -r requirements.txt
+```
+
+Start the FastAPI server:
+
+```bash
+uvicorn main:app --reload
+```
+
+Backend:
+
+`http://127.0.0.1:8000`
+
+API documentation:
+
+`http://127.0.0.1:8000/docs`
+
+### 3. Set up the frontend
+
+Open another terminal:
+
+```bash
+cd clipster/frontend
+```
+
+Install dependencies:
+
+```bash
 npm install
+```
+
+Start the development server:
+
+```bash
 npm run dev
 ```
 
-### Access Points
+Frontend:
 
-- **Frontend:** http://127.0.0.1:5173
-- **Backend API:** http://127.0.0.1:8000
-- **API Docs:** http://127.0.0.1:8000/docs
+`http://localhost:5173`
 
-## Workflow
+---
 
-1. **Upload** - Drop your long-form video (podcast, tutorial, interview, etc.)
-2. **Analyze** - Clipster extracts metadata and prepares the timeline
-3. **Create Clips** - Two modes:
-   - **Manual:** Scrub timeline, set in/out points, choose aspect ratio
-   - **Auto:** AI detects highlights and generates 10+ optimized clips
-4. **Export** - Download MP4s ready for YouTube Shorts, Instagram Reels, TikTok
+## 🔌 API Endpoints
 
-## API Endpoints
+| Method | Endpoint                         | Description                      |
+| ------ | -------------------------------- | -------------------------------- |
+| POST   | `/api/upload`                    | Upload a video                   |
+| GET    | `/api/analyze/{filename}`        | Extract video metadata           |
+| POST   | `/api/clips/{filename}`          | Generate a clip using timestamps |
+| GET    | `/api/clips/download/{filename}` | Download a generated clip        |
+| GET    | `/api/health`                    | Check backend health             |
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| POST | `/api/upload` | Upload video file |
-| GET | `/api/analyze/{filename}` | Get video metadata |
-| POST | `/api/clips/{filename}` | Create single clip |
-| POST | `/api/clips/batch/{filename}` | Create multiple clips |
-| POST | `/api/auto-clip/{filename}` | AI auto-generate clips |
-| GET | `/api/clips/download/{filename}` | Download clip |
-| GET | `/api/clips/list` | List all clips |
-| DELETE | `/api/clips/{filename}` | Delete clip |
+Interactive API documentation is available at `/docs`.
 
-## Tech Stack
+---
 
-- **Backend:** FastAPI, FFmpeg/FFprobe, Python 3.10+
-- **Frontend:** React 19, TypeScript, Vite, CSS Modules
-- **Video Processing:** FFmpeg (hardware-accelerated when available)
+## 📂 Project Structure
 
-## Revenue Optimization Tips
-
-- **Hook in 3s** - First 3 seconds determine retention
-- **9:16 Aspect** - Native format for Shorts/Reels/TikTok
-- **Captions On** - 85% of social video watched muted
-- **15-30s Sweet Spot** - Optimal for algorithm distribution
-- **Batch Produce** - 1 long video → 10+ monetizable clips
-- **Consistency** - Post 1-3x daily for compound growth
-
-## Project Structure
-
-```
+```text
 clipster/
+│
 ├── backend/
-│   ├── main.py              # FastAPI application
-│   ├── requirements.txt     # Python dependencies
+│   ├── main.py
+│   ├── requirements.txt
+│   │
 │   ├── services/
-│   │   ├── video_analyzer.py    # FFprobe metadata extraction
-│   │   ├── clip_generator.py    # FFmpeg clip creation
-│   │   └── auto_clipper.py      # AI highlight detection
-│   └── uploads/             # Uploaded videos (gitignored)
+│   │   ├── video_analyzer.py
+│   │   └── clip_generator.py
+│   │
+│   ├── uploads/
+│   └── clips/
+│
 ├── frontend/
 │   ├── src/
-│   │   ├── App.tsx          # Main application
-│   │   ├── App.css          # Styles
-│   │   └── main.tsx         # Entry point
+│   │   ├── assets/
+│   │   ├── App.tsx
+│   │   ├── App.css
+│   │   ├── index.css
+│   │   └── main.tsx
+│   │
 │   ├── package.json
 │   └── vite.config.ts
-├── start.sh                 # Linux/macOS startup
-├── start.bat                # Windows startup
-└── clips/                   # Generated clips (gitignored)
+│
+├── .gitignore
+├── start.sh
+├── start.bat
+└── README.md
 ```
 
-## Environment Variables
+---
 
-Create `.env` in backend for customization:
+## 🗺️ Roadmap
 
-```env
-# Optional: Custom directories
-UPLOAD_DIR=./uploads
-CLIP_DIR=./clips
+- [x] Initial project setup
+- [x] FastAPI backend
+- [x] Video upload API
+- [x] FFprobe metadata extraction
+- [x] FFmpeg clip generation
+- [x] Clip download API
+- [x] Initial React upload interface
+- [x] Frontend and backend integration
+- [ ] In-browser video preview
+- [ ] Interactive timestamp editor
+- [ ] AI-powered highlight detection
+- [ ] Automatic captions
+- [ ] Multiple aspect ratios
+- [ ] Clip gallery and management
+- [ ] Production deployment
 
-# Optional: FFmpeg hardware acceleration
-FFMPEG_HW_ACCEL=cuda  # or vaapi, qsv, videotoolbox
-```
+---
 
-## License
+## 🎯 Vision
 
-MIT - Built for creators, by creators.
+The goal is to build a practical video repurposing platform that reduces the effort required to turn long-form content into short-form videos.
+
+Clipster aims to combine automated highlight detection, efficient video processing and a clean editing experience in one application.
+
+**One video. Multiple moments. More content.**
+
+---
+
+## 🤝 Contributing
+
+Clipster is an open-source project, and contributions are welcome.
+
+If you have ideas, find bugs or want to improve the project:
+
+1. Fork the repository.
+2. Create a feature branch.
+3. Make your changes.
+4. Submit a pull request.
+
+---
+
+## 👨‍💻 Author
+
+**Chris Dsouza**
+
+- GitHub: [@chriscorexx](https://github.com/chriscorexx)
+- Project: [Clipster](https://github.com/chriscorexx/clipster)
+
+---
+
+\<p align="center">
+&#x20; Built with ❤️ and a lot of FFmpeg.
+\</p>
